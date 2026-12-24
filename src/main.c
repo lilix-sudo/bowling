@@ -27,12 +27,30 @@ static bool down(eadk_key_t key) {
   return eadk_keyboard_key_down(eadk_keyboard_scan(), key);
 }
 
-/* Efface une zone en redessinant piste et rigoles */
+#define CX 210 /* centre de la vue 3D */
+
+/* Perspective : echelle (sur 256) selon la profondeur */
+static int scale(int wy) { return 256*90 / (222*F - wy + 90*F > 0 ? (222*F - wy)/F + 90 : 1); }
+static int px(int wx, int s) { return CX + (wx - 160*F)*s*2 / (256*F); }
+static int py(int s) { return 10 + 210*s/256; }
+
+static void span(int y, int l, int r, int x0, int x1, eadk_color_t c) {
+  if (l < x0) l = x0;
+  if (r > x1) r = x1;
+  rect(l, y, r - l, 1, c);
+}
+
+/* Efface une zone en redessinant le decor en perspective */
 static void erase(int x, int y, int w, int h) {
-  for (int i = x; i < x + w; i++) {
-    eadk_color_t c = (i < 100 || i >= 220) ? eadk_color_black
-                   : (i < 112 || i >= 208) ? GUTTER : LANE;
-    rect(i, y, 1, h, c);
+  int x1 = x + w > 320 ? 320 : x + w;
+  if (x < 100) x = 100;
+  for (int j = y < 0 ? 0 : y; j < y + h && j < 240; j++) {
+    span(j, x, x1, x, x1, eadk_color_black);
+    if (j < 68) continue;
+    int k = (j - 10)*256/210;
+    int g = 60*2*k/256, l = 48*2*k/256;
+    span(j, CX - g, CX + g, x, x1, GUTTER);
+    span(j, CX - l, CX + l, x, x1, LANE);
   }
 }
 
@@ -44,9 +62,39 @@ static void disc(int x, int y, int r, eadk_color_t c) {
   }
 }
 
-static void drawPin(const Pin *p) {
-  disc(p->x/F, p->y/F, 5, eadk_color_white);
-  disc(p->x/F, p->y/F, 2, 0xF800);
+static eadk_rect_t box[10];
+
+static void drawPin(int n) {
+  const Pin *p = &pin[n];
+  int s = scale(p->y), r = 14*s/256, x = px(p->x, s);
+  int y = py(s) - p->fly*(24 - p->fly)*s/(8*256); /* la quille saute */
+  if (r < 3) r = 3;
+  disc(x, y - r, r, eadk_color_white);
+  rect(x - r/2, y - 4*r, 2*(r/2) + 1, 3*r, eadk_color_white);
+  disc(x, y - 4*r, r*2/3, eadk_color_white);
+  rect(x - r/2, y - 3*r, 2*(r/2) + 1, 2, 0xF800);
+  box[n] = (eadk_rect_t){x - r, y - 5*r, 2*r + 1, 5*r + 1};
+}
+
+static void erasePin(int n) {
+  if (box[n].width) erase(box[n].x, box[n].y, box[n].width, box[n].height);
+  box[n].width = 0;
+}
+
+static void drawBall(int x, int y, eadk_rect_t *b) {
+  int s = scale(y), r = 16*s/256, cx = px(x, s), cy = py(s) - r;
+  disc(cx, cy, r, 0x001F);
+  disc(cx - r/3, cy - r/3, r/5, 0x7DFF);
+  *b = (eadk_rect_t){cx - r, cy - r, 2*r + 1, 2*r + 1};
+}
+
+/* Dessine du fond vers l'avant */
+static void scene(bool ball, int x, int y, eadk_rect_t *b) {
+  for (int i = 9; i >= 0; i--) {
+    if (ball && y < pin[i].y) { drawBall(x, y, b); ball = false; }
+    if (pin[i].up || pin[i].fly) drawPin(i);
+  }
+  if (ball) drawBall(x, y, b);
 }
 
 static void setup(void) {
@@ -57,8 +105,9 @@ static void setup(void) {
 }
 
 static void table(void) {
-  erase(100, 0, 120, 240);
-  for (int i = 0; i < 10; i++) if (pin[i].up) drawPin(&pin[i]);
+  erase(100, 0, 220, 240);
+  for (int i = 0; i < 10; i++) box[i].width = 0;
+  scene(false, 0, 0, 0);
 }
 
 static int isqrt(int n) {
@@ -122,9 +171,9 @@ static int roll(void) {
   int pos = 160, spin = 0, power = 0, step = 4, before = 0;
   for (int i = 0; i < 10; i++) before += pin[i].up;
   table();
-  text("< > : place", 224, 80);
-  text("^ v : effet", 224, 100);
-  text("OK : force", 224, 120);
+  eadk_rect_t b = {0, 0, 0, 0};
+  text("< > place  ^ v effet", 140, 2);
+  text("OK : force", 175, 18);
   while (down(eadk_key_ok)) eadk_timing_msleep(10);
   while (!down(eadk_key_ok)) {
     if (down(eadk_key_back)) return -1;
@@ -135,25 +184,25 @@ static int roll(void) {
     char s[] = "Effet  0 ";
     s[6] = spin < 0 ? 'G' : spin > 0 ? 'D' : ' ';
     s[7] = '0' + (spin < 0 ? -spin : spin);
-    text(s, 232, 150);
-    erase(112, 210, 96, 24);
-    disc(pos, 222, 9, 0x001F);
+    text(s, 178, 34);
+    erase(b.x, b.y, b.width, b.height);
+    drawBall(pos*F, 222*F, &b);
     eadk_timing_msleep(80);
   }
   while (down(eadk_key_ok)) eadk_timing_msleep(10);
   while (!down(eadk_key_ok)) {
     power += step;
     if (power >= 100 || power <= 0) step = -step;
-    rect(260, 176, 16, 60, GUTTER);
-    rect(260, 236 - power*6/10, 16, power*6/10, power > 80 ? 0xF800 : 0x07E0);
+    rect(300, 60, 12, 60, GUTTER);
+    rect(300, 120 - power*6/10, 12, power*6/10, power > 80 ? 0xF800 : 0x07E0);
     eadk_timing_msleep(25);
   }
   int x = pos*F, y = 222*F, vx = 0, vy = -(48 + power*7/10);
   bool gutter = false, moving = true;
   for (int t = 0; moving; t++) {
-    erase(x/F - 9, y/F - 9, 19, 19);
+    erase(b.x, b.y, b.width, b.height);
     for (int i = 0; i < 10; i++)
-      if (pin[i].fly) erase(pin[i].x/F - 5, pin[i].y/F - 5, 11, 11);
+      if (pin[i].fly) erasePin(i);
     x += vx; y += vy;
     if (!gutter && t % 3 == 0) vx += spin;
     if (!gutter && (x < 112*F || x > 208*F)) {
@@ -172,8 +221,7 @@ static int roll(void) {
         moving = true;
       }
     }
-    for (int i = 0; i < 10; i++) if (pin[i].up || pin[i].fly) drawPin(&pin[i]);
-    if (y > -10*F) disc(x/F, y/F, 8, 0x001F);
+    scene(y > -10*F, x, y, &b);
     eadk_timing_msleep(25);
   }
   int left = 0;
@@ -190,9 +238,9 @@ static bool throwBall(int *n) {
   int standing = 0;
   for (int i = 0; i < 10; i++) standing += pin[i].up;
   if (!standing) {
-    text(*n == 10 ? "STRIKE !" : "SPARE !", 236, 40);
+    text(*n == 10 ? "STRIKE !" : "SPARE !", 180, 34);
     eadk_timing_msleep(1200);
-    rect(220, 40, 100, 20, eadk_color_black);
+    erase(100, 34, 220, 18);
   } else eadk_timing_msleep(700);
   return true;
 }
@@ -220,8 +268,8 @@ static bool game(void) {
 
 int main(int argc, char *argv[]) {
   while (game()) {
-    text("Fini ! OK", 228, 40);
-    text("= rejouer", 228, 56);
+    text("Fini ! OK", 180, 2);
+    text("= rejouer", 180, 18);
     while (!down(eadk_key_ok)) {
       if (down(eadk_key_back)) return 0;
       eadk_timing_msleep(20);
