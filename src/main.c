@@ -34,6 +34,14 @@ static void text(const char *s, int x, int y) {
   eadk_display_draw_string(s, (eadk_point_t){x, y}, false, eadk_color_white, NAVY);
 }
 
+static void fill(int x, int y, int w, int h, eadk_color_t c) {
+  eadk_display_push_rect_uniform((eadk_rect_t){x, y, w, h}, c);
+}
+
+static void label(const char *s, int x, int y, eadk_color_t fg, eadk_color_t bg) {
+  eadk_display_draw_string(s, (eadk_point_t){x, y}, false, fg, bg);
+}
+
 /* Message en bas du panneau (14 caracteres) */
 static void msg(int line, const char *s) {
   eadk_display_push_rect_uniform((eadk_rect_t){0, 206 + line*16, 100, 16}, NAVY);
@@ -64,15 +72,27 @@ static void background(void) {
   for (int x = 112; x < 320; x += 39) {
     disc(x, 12, 5, 0xFFF4);
     rect(x + 14, 33, 6, 35, 0x2B16);
+    rect(x + 15, 33, 2, 35, 0x5CDB);
+    rect(x - 2, 0, 5, 7, 0x8410);
+    disc(x, 12, 3, eadk_color_white);
+    rect(x + 27, 42, 3, 3, 0xFFE0); /* etoiles */
+    rect(x + 28, 40, 1, 7, 0xFFE0);
   }
   rect(CX - 36, 46, 72, 22, 0x2104);
   rect(CX - 36, 46, 72, 4, 0x07FF);
+  rect(CX - 36, 50, 3, 18, 0x07FF);
+  rect(CX + 33, 50, 3, 18, 0x07FF);
+  rect(100, 66, 220, 2, 0x07FF);
   for (int j = y0 < 68 ? 68 : y0; j < y0 + BH; j++) {
     int k = (j - 10)*256/210;
     int g = 60*2*k/256, l = 48*2*k/256;
     rect(100, j, 220, 1, (k*5/64) & 1 ? 0x5011 : 0x600F); /* moquette */
+    rect(CX - g - 3, j, 2*g + 6, 1, 0xC618); /* rails */
     rect(CX - g, j, 2*g, 1, GUTTER);
-    rect(CX - l, j, 2*l, 1, j == 190 || j == 191 ? 0x9000 : LANE);
+    rect(CX - (g + l)/2 - 1, j, 2, 1, 0x2104);
+    rect(CX + (g + l)/2 - 1, j, 2, 1, 0x2104);
+    rect(CX - l, j, 2*l, 1, j == 190 || j == 191 ? 0x9000 : j < 112 ? 0xE5B2 : LANE);
+    rect(CX - l/2, j, l/6, 1, j < 112 ? 0xF657 : 0xEDD3); /* reflet */
     for (int m = -2; m <= 2; m++) { /* lattes et fleches */
       bool arrow = j >= 112 && j < 119 + (m ? 0 : 5);
       int e = arrow ? (j - 112)/2 : 0;
@@ -85,6 +105,10 @@ static void drawPin(const Pin *p) {
   int s = scale(p->y), r = 14*s/256, x = px(p->x, s);
   int y = py(s) - p->fly*(24 - p->fly)*s/(8*256);
   if (r < 3) r = 3;
+  rect(x - r, y - 1, 2*r + 3, 3, 0x8A85);
+  disc(x, y - r, r + 1, 0x4208);
+  rect(x - r/2 - 1, y - 4*r, 2*(r/2) + 3, 3*r, 0x4208);
+  disc(x, y - 4*r, r*2/3 + 1, 0x4208);
   disc(x, y - r, r, eadk_color_white);
   rect(x - r/2, y - 4*r, 2*(r/2) + 1, 3*r, eadk_color_white);
   disc(x, y - 4*r, r*2/3, eadk_color_white);
@@ -97,7 +121,9 @@ static void drawBall(int x, int y) {
   rect(cx - r + 2, cy + r - 1, 2*r - 3, 3, 0x8A85);
   disc(cx, cy, r, 0x000F);
   disc(cx - 1, cy - 1, r - 2, 0x001F);
+  disc(cx - r/4, cy - r/4, r/2, 0x3A9F);
   disc(cx - r/2, cy - r/2, r/5, 0x7DFF);
+  disc(cx - r/2, cy - r/2, r/10, eadk_color_white);
   disc(cx + r/4, cy - r/3, r/7, eadk_color_black);
   disc(cx + r/2, cy, r/7, eadk_color_black);
 }
@@ -174,10 +200,20 @@ static void cell(int n, char *c) {
 
 static void board(void) {
   int i = 0, total = 0;
-  eadk_display_push_rect_uniform((eadk_rect_t){0, 0, 100, 240}, NAVY);
+  fill(0, 0, 100, 206, NAVY);
+  fill(0, 0, 100, 20, 0xF81F);
   char title[] = "NIVEAU 1";
   title[7] = '0' + lvl;
-  text(title, 22, 4);
+  label(title, 22, 3, eadk_color_white, 0xF81F);
+  for (int f = 0; f < 10; f++) { /* grille */
+    int y = 22 + f*18;
+    char num[] = "10";
+    if (f < 9) { num[0] = '1' + f; num[1] = 0; }
+    fill(1, y, 18, 16, 0x07FF);
+    label(num, f < 9 ? 6 : 3, y + 1, NAVY, 0x07FF);
+    for (int k = 0; k < (f == 9 ? 3 : 2); k++) fill(21 + k*14, y, 13, 16, 0x2150);
+    fill(65, y, 34, 16, eadk_color_white);
+  }
   for (int f = 0; f < 10 && i < nr; f++) {
     char s[] = "              ";
     int a = rolls[i], b = i+1 < nr ? rolls[i+1] : -1, c = i+2 < nr ? rolls[i+2] : -1;
@@ -203,7 +239,16 @@ static void board(void) {
       s[10] = total >= 10 ? '0' + total/10%10 : ' ';
       s[11] = '0' + total%10;
     }
-    text(s, 0, 22 + f*18);
+    int y = 22 + f*18;
+    for (int k = 0; k < 3; k++) {
+      char m[] = {s[3 + k], 0};
+      if (m[0] == ' ') continue;
+      eadk_color_t bg = m[0] == 'X' ? 0xF800 : m[0] == '/' ? 0x05E0 : 0x2150;
+      fill(21 + k*14, y, 13, 16, bg);
+      label(m, 24 + k*14, y + 1, eadk_color_white, bg);
+    }
+    s[12] = 0;
+    if (done) label(&s[9], 71, y + 1, eadk_color_black, eadk_color_white);
     i += used;
   }
 }
