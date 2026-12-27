@@ -64,10 +64,30 @@ static int scale(int wy) { return 256*90 / ((222*F - wy)/F + 90); }
 static int px(int wx, int s) { return CX + (wx - 160*F)*s*2 / (256*F); }
 static int py(int s) { return 10 + 210*s/256; }
 
+static int tick, spin_a; /* images ; angle de la boule (0..15) */
+
+/* Ellipse pour les ombres */
+static void oval(int x, int y, int rx, int ry, eadk_color_t c) {
+  for (int j = -ry; j <= ry; j++) {
+    int i = 0;
+    while ((i+1)*(i+1)*ry*ry + j*j*rx*rx <= rx*rx*ry*ry) i++;
+    rect(x - i, y + j, 2*i + 1, 1, c);
+  }
+}
+
 static void background(void) {
   /* mur, neons et lampes */
   rect(100, 0, 220, 30, 0x1970);
   rect(100, 30, 220, 38, 0x3A18);
+  for (int j = 36; j < 66; j += 8) { /* briques */
+    rect(100, j, 220, 1, 0x2990);
+    for (int i = 100 + (j & 8); i < 320; i += 16) rect(i, j, 1, 8, 0x2990);
+  }
+  for (int i = 0; i < 14; i++) /* fanions */
+    for (int j = 0; j < 6; j++)
+      rect(102 + i*16 + j, 22 + j, 11 - 2*j, 1, i % 3 == 0 ? 0xF800 : i % 3 == 1 ? 0xFFE0 : 0x07FF);
+  for (int x = 112; x < 320; x += 39)
+    for (int j = 16; j < 28; j += 2) rect(x - (j - 12)/2, j, j - 11, 1, 0x6B9D);
   rect(100, 28, 220, 3, 0xF81F);
   for (int x = 112; x < 320; x += 39) {
     disc(x, 12, 5, 0xFFF4);
@@ -93,6 +113,17 @@ static void background(void) {
     rect(CX + (g + l)/2 - 1, j, 2, 1, 0x2104);
     rect(CX - l, j, 2*l, 1, j == 190 || j == 191 ? 0x9000 : j < 112 ? 0xE5B2 : LANE);
     rect(CX - l/2, j, l/6, 1, j < 112 ? 0xF657 : 0xEDD3); /* reflet */
+    if ((j > 72 && j < 86) || (j > 140 && j < 150)) /* halos */
+      rect(CX - l/4, j, l/2, 1, j < 112 ? 0xFF19 : 0xEE35);
+    rect(CX - l, j, 3, 1, 0xAC0A); /* bords ombres */
+    rect(CX + l - 3, j, 3, 1, 0xAC0A);
+    if (j % 14 < 3) { /* ampoules clignotantes et motifs */
+      eadk_color_t c = (j/14 + tick/8) % 2 ? 0xFFE0 : 0xF81F;
+      rect(CX - g - 9, j, 3, 1, c);
+      rect(CX + g + 6, j, 3, 1, c);
+      rect(104 + j % 7, j, 3, 1, 0x07FF);
+      rect(312 - j % 7, j, 3, 1, 0x07FF);
+    }
     for (int m = -2; m <= 2; m++) { /* lattes et fleches */
       bool arrow = j >= 112 && j < 119 + (m ? 0 : 5);
       int e = arrow ? (j - 112)/2 : 0;
@@ -105,7 +136,7 @@ static void drawPin(const Pin *p) {
   int s = scale(p->y), r = 14*s/256, x = px(p->x, s);
   int y = py(s) - p->fly*(24 - p->fly)*s/(8*256);
   if (r < 3) r = 3;
-  rect(x - r, y - 1, 2*r + 3, 3, 0x8A85);
+  oval(px(p->x, s) + r, py(s), r*2, r/2 + 1, 0x9347);
   disc(x, y - r, r + 1, 0x4208);
   rect(x - r/2 - 1, y - 4*r, 2*(r/2) + 3, 3*r, 0x4208);
   disc(x, y - 4*r, r*2/3 + 1, 0x4208);
@@ -117,15 +148,20 @@ static void drawPin(const Pin *p) {
 }
 
 static void drawBall(int x, int y) {
+  static const int8_t sn[16] = {0,24,45,59,64,59,45,24,0,-24,-45,-59,-64,-59,-45,-24};
   int s = scale(y), r = 16*s/256, cx = px(x, s), cy = py(s) - r;
-  rect(cx - r + 2, cy + r - 1, 2*r - 3, 3, 0x8A85);
-  disc(cx, cy, r, 0x000F);
-  disc(cx - 1, cy - 1, r - 2, 0x001F);
-  disc(cx - r/4, cy - r/4, r/2, 0x3A9F);
-  disc(cx - r/2, cy - r/2, r/5, 0x7DFF);
-  disc(cx - r/2, cy - r/2, r/10, eadk_color_white);
-  disc(cx + r/4, cy - r/3, r/7, eadk_color_black);
-  disc(cx + r/2, cy, r/7, eadk_color_black);
+  oval(cx + r/3, cy + r, r + 2, r/3 + 1, 0x8A85);
+  disc(cx, cy, r, 0x0008);
+  disc(cx - 1, cy - 1, r - 1, 0x0012);
+  disc(cx - r/6, cy - r/6, r*3/4, 0x001F);
+  disc(cx - r/3, cy - r/3, r/3, 0x3A9F);
+  for (int k = 0; k < 3; k++) { /* trous et marques sur la sphere */
+    int a = (spin_a + k*2) & 15, b = (a + 8) & 15;
+    int z = sn[(a + 4) & 15];
+    if (z > 0) disc(cx + (k - 1)*r/4, cy - sn[a]*r*3/256, r/8 + (z > 40), eadk_color_black);
+    if (sn[(b + 4) & 15] > 0) disc(cx + (1 - k)*r/3, cy - sn[b]*r*3/256, r/10, 0x7DFF);
+  }
+  disc(cx - r/2, cy - r/2, r/7, eadk_color_white);
 }
 
 static void drawBar(const Bar *p) {
@@ -163,7 +199,7 @@ static void big(const char *w, int x, int y, eadk_color_t c) {
 
 static void effects(void) {
   static const eadk_color_t col[6] = {0xF800, 0xFFE0, 0x07E0, 0x07FF, 0xF81F, 0xFD20};
-  for (int n = 0; n < (fx == 2 ? 90 : 45); n++) { /* confettis */
+  for (int n = 0; n < (fx == 2 ? 90 : 0); n++) { /* confettis */
     int x = 100 + (n*73) % 220 + ((fxt + n*7) % 32 < 16 ? (fxt + n*7) % 16 : 15 - (fxt + n*7) % 16) - 8;
     int y = fxt*(3 + n % 4) - (n*47) % 160;
     int w = (fxt + n) % 8 < 4 ? 6 : 2; /* ils tournoient */
@@ -173,10 +209,11 @@ static void effects(void) {
   int x = fx == 2 ? 108 : 123;
   int y = fxt < 12 ? -40 + fxt*11 : 92; /* le mot tombe en place */
   rect(100, y - 10, 220, 55, 0x1008);
-  rect(100, y - 10, 220, 3, col[fxt/4 % 6]);
-  rect(100, y + 42, 220, 3, col[fxt/4 % 6]);
+  eadk_color_t gold = fxt/6 % 2 ? 0xFEA0 : 0xFF2C;
+  rect(100, y - 10, 220, 3, fx == 2 ? col[fxt/4 % 6] : gold);
+  rect(100, y + 42, 220, 3, fx == 2 ? col[fxt/4 % 6] : gold);
   big(word, x + 3, y + 3, eadk_color_black);
-  big(word, x, y, fx == 2 ? col[fxt/3 % 6] : 0x07FF);
+  big(word, x, y, fx == 2 ? col[fxt/3 % 6] : gold);
 }
 
 /* Une image complete, bande par bande, a 40 images/s */
@@ -185,6 +222,7 @@ static void frame(bool ball, int x, int y) {
   while (eadk_timing_millis() - last < 25) eadk_timing_msleep(1);
   last = eadk_timing_millis();
   eadk_display_wait_for_vblank();
+  tick++;
   for (y0 = 0; y0 < 240; y0 += BH) {
     background();
     bool b = ball;
@@ -336,6 +374,7 @@ static int roll(void) {
   for (int t = 0; moving; t++) {
     moveBars();
     int oldy = y;
+    if (t % 2 == 0) spin_a = (spin_a + 1) & 15;
     x += vx; y += vy;
     if (!gutter && t % 3 == 0) vx += spin;
     if (!gutter && (x < 112*F || x > 208*F)) {
@@ -426,6 +465,9 @@ int main(int argc, char *argv[]) {
       if (down(eadk_key_back)) return 0;
       eadk_timing_msleep(20);
     }
+  }
+  return 0;
+}
   }
   return 0;
 }
