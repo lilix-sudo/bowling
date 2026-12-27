@@ -143,6 +143,42 @@ static void moveBars(void) {
   }
 }
 
+static int fx, fxt; /* effet : 1 spare, 2 strike ; temps */
+
+/* Grosses lettres 5x7 dessinees en memoire */
+static void big(const char *w, int x, int y, eadk_color_t c) {
+  static const char names[] = "STRIKEPA!";
+  static const uint8_t font[9][7] = {
+    {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4}, {30,17,17,30,20,18,17},
+    {31,4,4,4,4,4,31}, {17,18,20,24,20,18,17}, {31,16,16,30,16,16,31},
+    {30,17,17,30,16,16,16}, {14,17,17,31,17,17,17}, {4,4,4,4,4,0,4}};
+  for (; *w; w++, x += 30) {
+    int n = 0;
+    while (names[n] != *w) n++;
+    for (int j = 0; j < 7; j++)
+      for (int i = 0; i < 5; i++)
+        if (font[n][j] & (16 >> i)) rect(x + i*5, y + j*5, 5, 5, c);
+  }
+}
+
+static void effects(void) {
+  static const eadk_color_t col[6] = {0xF800, 0xFFE0, 0x07E0, 0x07FF, 0xF81F, 0xFD20};
+  for (int n = 0; n < (fx == 2 ? 90 : 45); n++) { /* confettis */
+    int x = 100 + (n*73) % 220 + ((fxt + n*7) % 32 < 16 ? (fxt + n*7) % 16 : 15 - (fxt + n*7) % 16) - 8;
+    int y = fxt*(3 + n % 4) - (n*47) % 160;
+    int w = (fxt + n) % 8 < 4 ? 6 : 2; /* ils tournoient */
+    rect(x, y, w, 8 - w, col[n % 6]);
+  }
+  const char *word = fx == 2 ? "STRIKE!" : "SPARE!";
+  int x = fx == 2 ? 108 : 123;
+  int y = fxt < 12 ? -40 + fxt*11 : 92; /* le mot tombe en place */
+  rect(100, y - 10, 220, 55, 0x1008);
+  rect(100, y - 10, 220, 3, col[fxt/4 % 6]);
+  rect(100, y + 42, 220, 3, col[fxt/4 % 6]);
+  big(word, x + 3, y + 3, eadk_color_black);
+  big(word, x, y, fx == 2 ? col[fxt/3 % 6] : 0x07FF);
+}
+
 /* Une image complete, bande par bande, a 40 images/s */
 static void frame(bool ball, int x, int y) {
   static uint64_t last;
@@ -162,9 +198,18 @@ static void frame(bool ball, int x, int y) {
     }
     if (b) drawBall(x, y);
     if (gauge >= 0) {
-      rect(304, 90, 12, 64, GUTTER);
-      rect(306, 152 - gauge*6/10, 8, gauge*6/10, gauge > 80 ? 0xF800 : 0x07E0);
+      rect(291, 64, 26, 112, eadk_color_white);
+      rect(293, 66, 22, 108, 0x1008);
+      for (int i = 0; i < 12; i++) {
+        eadk_color_t c = i < 5 ? 0x07E0 : i < 8 ? 0xFFE0 : i < 10 ? 0xFD20 : 0xF800;
+        bool on = gauge*12 > i*100;
+        rect(296, 164 - i*8, 16, 6, on ? c : 0x3186);
+        if (on) rect(297, 165 - i*8, 14, 1, eadk_color_white);
+      }
+      int y = 170 - gauge*96/100; /* curseur */
+      for (int i = 0; i < 6; i++) rect(283 + i, y - 5 + i, 1, 11 - 2*i, eadk_color_white);
     }
+    if (fx) effects();
     eadk_display_push_rect((eadk_rect_t){100, y0, 220, BH}, buf);
   }
 }
@@ -336,9 +381,10 @@ static bool throwBall(int *n) {
   int standing = 0;
   for (int i = 0; i < 10; i++) standing += pin[i].up;
   if (!standing) {
-    msg(1, *n == 10 ? "STRIKE !" : "SPARE !");
-    eadk_timing_msleep(1200);
-    msg(1, "");
+    fx = *n == 10 ? 2 : 1;
+    for (fxt = 0; fxt < 80; fxt++) frame(false, 0, 0);
+    fx = 0;
+    frame(false, 0, 0);
   } else eadk_timing_msleep(700);
   return true;
 }
