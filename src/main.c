@@ -13,8 +13,13 @@ static int rolls[21], nr, lvl = 1;
 typedef struct { int x, v, y; eadk_rect_t box; } Bar;
 static Bar bar[2];
 static int nbar;
+static int skin, best[5], last_total;
+static const eadk_color_t sk[6][4] = {
+  {0x0008,0x0012,0x001F,0x3A9F}, {0x3000,0x8000,0xD000,0xFB2C},
+  {0x0120,0x03A0,0x0560,0x57EA}, {0x6A00,0xB460,0xE5C0,0xFF2C},
+  {0x2808,0x6012,0x981B,0xD41F}, {0x0000,0x1082,0x2945,0x8410}};
 static int pw = -1, bvx, bvy; /* force et vitesse du lancer */
-static struct { int x, y, t; } spk[6];
+static struct { int x, y, t, p; } spk[6];
 static int nspk;
 
 #define CX 210
@@ -177,11 +182,12 @@ static void sparks(void) {
     int s = scale(spk[i].y), a = 9 - spk[i].t; /* les eclats s'ecartent */
     int cx = px(spk[i].x, s), cy = py(s) - 10*s/128;
     static const int8_t d[8][2] = {{3,0},{2,2},{0,3},{-2,2},{-3,0},{-2,-2},{0,-3},{2,-2}};
-    for (int k = 0; k < 8; k++)
+    int q = spk[i].p, step = q > 60 ? 1 : 2; /* 4 ou 8 rayons */
+    for (int k = 0; k < 8; k += step)
       for (int m = 0; m < 3; m++)
-        rect(cx + d[k][0]*(a + m)*2/3, cy + d[k][1]*(a + m)*2/3, 2, 2,
+        rect(cx + d[k][0]*(a + m)*(30 + q)/130, cy + d[k][1]*(a + m)*(30 + q)/130, 2 + q/70, 2 + q/70,
              m == 2 ? 0xFFFF : k % 2 ? 0xFFE0 : 0xFD20);
-    if (a < 3) disc(cx, cy, 6 - a*2, 0xFFFF);
+    if (a < 3) disc(cx, cy, (6 - a*2)*(30 + q)/80 + 1, 0xFFFF);
   }
 }
 
@@ -190,15 +196,15 @@ static void drawBall(int x, int y) {
   static const int8_t sn[16] = {0,24,45,59,64,59,45,24,0,-24,-45,-59,-64,-59,-45,-24};
   int s = scale(y), r = 16*s/256, cx = px(x, s), cy = py(s) - r;
   oval(cx + r/3, cy + r, r + 2, r/3 + 1, 0x8A85);
-  disc(cx, cy, r, 0x0008);
-  disc(cx - 1, cy - 1, r - 1, 0x0012);
-  disc(cx - r/6, cy - r/6, r*3/4, 0x001F);
-  disc(cx - r/3, cy - r/3, r/3, 0x3A9F);
+  disc(cx, cy, r, sk[skin][0]);
+  disc(cx - 1, cy - 1, r - 1, sk[skin][1]);
+  disc(cx - r/6, cy - r/6, r*3/4, sk[skin][2]);
+  disc(cx - r/3, cy - r/3, r/3, sk[skin][3]);
   for (int k = 0; k < 3; k++) { /* trous et marques sur la sphere */
     int a = (spin_a + k*2) & 15, b = (a + 8) & 15;
     int z = sn[(a + 4) & 15];
     if (z > 0) disc(cx + (k - 1)*r/4, cy - sn[a]*r*3/256, r/8 + (z > 40), eadk_color_black);
-    if (sn[(b + 4) & 15] > 0) disc(cx + (1 - k)*r/3, cy - sn[b]*r*3/256, r/10, 0x7DFF);
+    if (sn[(b + 4) & 15] > 0) disc(cx + (1 - k)*r/3, cy - sn[b]*r*3/256, r/10, sk[skin][3]);
   }
   disc(cx - r/2, cy - r/2, r/7, eadk_color_white);
 }
@@ -330,6 +336,7 @@ static bool hit(int x, int y, int speed, int reach, Pin *q) {
   spk[nspk].x = (x + q->x)/2;
   spk[nspk].y = (y + q->y)/2;
   spk[nspk].t = 8;
+  spk[nspk].p = pw < 0 ? 0 : pw;
   nspk = (nspk + 1) % 6;
   return true;
 }
@@ -390,6 +397,7 @@ static void board(void) {
     s[12] = 0;
     if (done) label(&s[9], 71, y + 1, eadk_color_black, eadk_color_white);
     i += used;
+    last_total = total;
   }
 }
 
@@ -517,14 +525,116 @@ static bool game(void) {
   return true;
 }
 
+static eadk_key_t key(void) {
+  static const eadk_key_t keys[4] = {eadk_key_up, eadk_key_down, eadk_key_ok, eadk_key_back};
+  while (down(eadk_key_ok) || down(eadk_key_back) || down(eadk_key_up) || down(eadk_key_down))
+    eadk_timing_msleep(10);
+  while (true) {
+    for (int i = 0; i < 4; i++) if (down(keys[i])) return keys[i];
+    eadk_timing_msleep(10);
+  }
+}
+
+static void screen(const char *title) {
+  fill(0, 0, 320, 240, NAVY);
+  fill(0, 0, 320, 34, 0xF81F);
+  fill(0, 34, 320, 3, 0x07FF);
+  label(title, 160 - 4*9, 10, eadk_color_white, 0xF81F);
+}
+
+static void button(const char *t, int y, bool sel) {
+  eadk_color_t bg = sel ? 0xFEA0 : 0x2150;
+  fill(8, y - 2, 88, 30, sel ? eadk_color_white : 0x07FF);
+  fill(10, y, 84, 26, bg);
+  label(t, 24, y + 6, sel ? eadk_color_black : eadk_color_white, bg);
+}
+
+/* Grande boule d'apercu a droite */
+static void preview(void) {
+  for (y0 = 48; y0 < 224; y0 += BH) {
+    rect(100, y0, 220, BH, NAVY);
+    oval(210, 190, 55, 9, 0x0000);
+    disc(210, 130, 58, sk[skin][0]);
+    disc(207, 127, 52, sk[skin][1]);
+    disc(200, 120, 40, sk[skin][2]);
+    disc(190, 108, 18, sk[skin][3]);
+    disc(186, 104, 6, eadk_color_white);
+    disc(228, 108, 6, eadk_color_black);
+    disc(242, 124, 6, eadk_color_black);
+    disc(224, 132, 7, eadk_color_black);
+    eadk_display_push_rect((eadk_rect_t){100, y0, 220, BH}, buf);
+  }
+}
+
+static void skins(void) {
+  static const char *names[6] = {"Ocean", "Rubis", "Jade", "Or", "Violet", "Nuit"};
+  screen("SKINS");
+  while (true) {
+    for (int i = 0; i < 6; i++) button(names[i], 46 + i*32, i == skin);
+    preview();
+    eadk_key_t k = key();
+    if (k == eadk_key_up) skin = (skin + 5) % 6;
+    else if (k == eadk_key_down) skin = (skin + 1) % 6;
+    else return;
+  }
+}
+
+static void number(int n, int x, int y, eadk_color_t bg) {
+  char t[] = "  0";
+  if (n >= 100) t[0] = '0' + n/100;
+  if (n >= 10) t[1] = '0' + n/10%10;
+  t[2] = '0' + n%10;
+  label(t, x, y, eadk_color_black, bg);
+}
+
+static void scores(void) {
+  static const eadk_color_t medal[5] = {0xFEA0, 0xC618, 0xCBE6, 0xFFFF, 0xFFFF};
+  screen("SCORES");
+  for (int i = 0; i < 5; i++) {
+    char rank[] = "1.";
+    rank[0] += i;
+    fill(60, 50 + i*34, 200, 28, medal[i]);
+    label(rank, 74, 57 + i*34, eadk_color_black, medal[i]);
+    number(best[i], 210, 57 + i*34, medal[i]);
+  }
+  key();
+}
+
+static void record(int n) {
+  for (int i = 0; i < 5; i++)
+    if (n > best[i]) { int t = best[i]; best[i] = n; n = t; }
+}
+
 int main(int argc, char *argv[]) {
-  while (game()) {
-    text("Fini ! OK", 1, 206);
-    text("= rejouer", 1, 222);
-    while (!down(eadk_key_ok)) {
-      if (down(eadk_key_back)) return 0;
-      eadk_timing_msleep(20);
+  static const char *items[3] = {"Jouer", "Skins", "Scores"};
+  int sel = 0;
+  while (true) {
+    screen("BOWLING");
+    preview();
+    eadk_key_t k = eadk_key_up;
+    bool moved = true;
+    while (moved) {
+      for (int i = 0; i < 3; i++) button(items[i], 70 + i*46, i == sel);
+      k = key();
+      if (k == eadk_key_up) sel = (sel + 2) % 3;
+      else if (k == eadk_key_down) sel = (sel + 1) % 3;
+      else moved = false;
     }
+    if (k == eadk_key_back) return 0;
+    if (sel == 1) skins();
+    else if (sel == 2) scores();
+    else {
+      pw = -1;
+      fill(0, 0, 320, 240, NAVY);
+      if (game()) {
+        record(last_total);
+        msg(0, "Fini !");
+        msg(1, "OK = menu");
+        key();
+      }
+    }
+  }
+}
   }
   return 0;
 }
