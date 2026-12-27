@@ -23,7 +23,7 @@ static struct { int x, y, t, p; } spk[6];
 static int nspk;
 
 #define CX 210
-#define BH 16 /* hauteur d'une bande */
+#define BH 24 /* hauteur d'une bande */
 #define NAVY 0x08A8
 
 static eadk_color_t buf[220*BH];
@@ -52,8 +52,9 @@ static void label(const char *s, int x, int y, eadk_color_t fg, eadk_color_t bg)
 
 /* Message en bas du panneau (14 caracteres) */
 static void msg(int line, const char *s) {
-  eadk_display_push_rect_uniform((eadk_rect_t){0, 206 + line*16, 100, 16}, NAVY);
-  text(s, 1, 206 + line*16);
+  char t[] = "              ";
+  for (int i = 0; i < 14 && s[i]; i++) t[i] = s[i];
+  text(t, 1, 206 + line*16);
 }
 
 static bool down(eadk_key_t key) {
@@ -61,6 +62,7 @@ static bool down(eadk_key_t key) {
 }
 
 static void disc(int x, int y, int r, eadk_color_t c) {
+  if (y + r < y0 || y - r >= y0 + BH) return;
   for (int j = -r; j <= r; j++) {
     int i = 0;
     while ((i+1)*(i+1) + j*j <= r*r) i++;
@@ -76,6 +78,7 @@ static int tick, spin_a; /* images ; angle de la boule (0..15) */
 
 /* Ellipse pour les ombres */
 static void oval(int x, int y, int rx, int ry, eadk_color_t c) {
+  if (y + ry < y0 || y - ry >= y0 + BH) return;
   for (int j = -ry; j <= ry; j++) {
     int i = 0;
     while ((i+1)*(i+1)*ry*ry + j*j*rx*rx <= rx*rx*ry*ry) i++;
@@ -126,7 +129,7 @@ static void background(void) {
     rect(CX - l, j, 3, 1, 0xAC0A); /* bords ombres */
     rect(CX + l - 3, j, 3, 1, 0xAC0A);
     if (j % 14 < 3) { /* ampoules clignotantes et motifs */
-      eadk_color_t c = (j/14 + tick/8) % 2 ? 0xFFE0 : 0xF81F;
+      eadk_color_t c = (j/14) % 2 ? 0xFFE0 : 0xF81F;
       rect(CX - g - 9, j, 3, 1, c);
       rect(CX + g + 6, j, 3, 1, c);
       rect(104 + j % 7, j, 3, 1, 0x07FF);
@@ -162,16 +165,16 @@ static void trail(int x, int y) {
   for (int k = n; k > 0; k--) {
     int wx = x - bvx*k, wy = y - bvy*k*3/2;
     if (wy > 232*F) continue;
-    int s = scale(wy), r = 16*s/256, j = (tick*5 + k*7) % 7 - 3;
+    int s = scale(wy), r = 16*s/256, j = k*7 % 7 - 3 + (k % 2)*4 - 2;
     int cx = px(wx, s) + j, cy = py(s) - r;
     int t = r*(n + 1 - k)/(n + 1) + 1;
     if (fire) { /* flammes */
-      disc(cx, cy - (tick + k) % 4, t + 2, 0xF800);
+      disc(cx, cy - k % 3, t + 2, 0xF800);
       disc(cx - j, cy, t, 0xFD20);
       disc(cx, cy + 1, t/2, 0xFFE0);
     } else { /* poussiere */
       disc(cx - j*2, py(s) - 3 - k % 3, t/3 + 1, k % 2 ? 0xF79E : 0xCE59);
-      rect(cx + j*4, py(s) - 6 - (tick + k*3) % 8, 2, 2, 0xFFFF);
+      rect(cx + j*4, py(s) - 6 - (k*3) % 8, 2, 2, 0xFFFF);
     }
   }
 }
@@ -220,12 +223,12 @@ static void drawBar(const Bar *p) {
   for (int i = 5; i < w - 9; i += 9)         /* chevrons animes */
     for (int j = 3; j < h - 3; j++)
       rect(l + i + (j < h/2 ? j : h - j)/2 * (p->v > 0 ? 1 : -1), y + j, 3, 1,
-           (i/9 + tick/4) % 3 ? 0xFD20 : 0xFFE0);
+           (i/9) % 3 ? 0xFD20 : 0xFFE0);
   for (int e = 0; e < 2; e++) {              /* poteaux et voyants */
     int x = e ? l + w - 2 : l - 3;
     rect(x, y - 5, 5, h + 5, 0xC618);
     rect(x + 1, y - 5, 1, h + 5, 0xFFFF);
-    disc(x + 2, y - 6, 3, (tick/6 + e) % 2 ? 0xF800 : 0x7800);
+    disc(x + 2, y - 6, 3, 0xF800);
   }
 }
 
@@ -240,11 +243,13 @@ static int fx, fxt; /* effet : 1 spare, 2 strike ; temps */
 
 /* Grosses lettres 5x7 dessinees en memoire */
 static void big(const char *w, int x, int y, eadk_color_t c) {
-  static const char names[] = "STRIKEPA!";
-  static const uint8_t font[9][7] = {
+  static const char names[] = "STRIKEPA!BOWLNG";
+  static const uint8_t font[15][7] = {
     {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4}, {30,17,17,30,20,18,17},
     {31,4,4,4,4,4,31}, {17,18,20,24,20,18,17}, {31,16,16,30,16,16,31},
-    {30,17,17,30,16,16,16}, {14,17,17,31,17,17,17}, {4,4,4,4,4,0,4}};
+    {30,17,17,30,16,16,16}, {14,17,17,31,17,17,17}, {4,4,4,4,4,0,4},
+    {30,17,17,30,17,17,30}, {14,17,17,17,17,17,14}, {17,17,17,21,21,21,10},
+    {16,16,16,16,16,16,31}, {17,25,21,19,17,17,17}, {14,17,16,23,17,17,14}};
   for (; *w; w++, x += 30) {
     int n = 0;
     while (names[n] != *w) n++;
@@ -287,7 +292,7 @@ static void frame(bool ball, int x, int y) {
       if (b && y < pin[i].y) { drawBall(x, y); b = false; }
       if (pin[i].up || pin[i].fly) drawPin(&pin[i]);
     }
-    for (int i = nbar - 1; i >= 0; i--) {
+    for (int i = 0; i < nbar; i++) {
       if (b && y < bar[i].y) { drawBall(x, y); b = false; }
       drawBar(&bar[i]);
     }
@@ -525,14 +530,17 @@ static bool game(void) {
   return true;
 }
 
-static eadk_key_t key(void) {
+/* Touche nouvellement enfoncee : 0 haut, 1 bas, 2 OK, 3 retour, -1 rien */
+static int press(void) {
   static const eadk_key_t keys[4] = {eadk_key_up, eadk_key_down, eadk_key_ok, eadk_key_back};
-  while (down(eadk_key_ok) || down(eadk_key_back) || down(eadk_key_up) || down(eadk_key_down))
-    eadk_timing_msleep(10);
-  while (true) {
-    for (int i = 0; i < 4; i++) if (down(keys[i])) return keys[i];
-    eadk_timing_msleep(10);
+  static int held = 0x0F;
+  int found = -1;
+  for (int i = 0; i < 4; i++) {
+    bool d = down(keys[i]);
+    if (d && !(held & (1 << i))) found = i;
+    held = d ? held | (1 << i) : held & ~(1 << i);
   }
+  return found;
 }
 
 static void screen(const char *title) {
@@ -544,38 +552,66 @@ static void screen(const char *title) {
 
 static void button(const char *t, int y, bool sel) {
   eadk_color_t bg = sel ? 0xFEA0 : 0x2150;
-  fill(8, y - 2, 88, 30, sel ? eadk_color_white : 0x07FF);
-  fill(10, y, 84, 26, bg);
-  label(t, 24, y + 6, sel ? eadk_color_black : eadk_color_white, bg);
+  fill(4, y - 3, 92, 30, sel ? eadk_color_white : 0x07FF);
+  fill(6, y - 1, 88, 26, bg);
+  label(sel ? ">" : " ", 10, y + 5, eadk_color_black, bg);
+  label(t, 26, y + 5, sel ? eadk_color_black : eadk_color_white, bg);
 }
 
-/* Grande boule d'apercu a droite */
-static void preview(void) {
-  for (y0 = 48; y0 < 224; y0 += BH) {
-    rect(100, y0, 220, BH, NAVY);
-    oval(210, 190, 55, 9, 0x0000);
-    disc(210, 130, 58, sk[skin][0]);
-    disc(207, 127, 52, sk[skin][1]);
-    disc(200, 120, 40, sk[skin][2]);
-    disc(190, 108, 18, sk[skin][3]);
-    disc(186, 104, 6, eadk_color_white);
-    disc(228, 108, 6, eadk_color_black);
-    disc(242, 124, 6, eadk_color_black);
-    disc(224, 132, 7, eadk_color_black);
+/* Vitrine animee : titre, quilles et boule qui tourne */
+static void showcase(const char *name) {
+  static const int8_t cs[16] = {20,18,14,8,0,-8,-14,-18,-20,-18,-14,-8,0,8,14,18};
+  static int t;
+  t++;
+  eadk_timing_msleep(30);
+  eadk_display_wait_for_vblank();
+  for (y0 = 0; y0 < 240; y0 += BH) {
+    for (int j = 0; j < 240; j += 16) rect(100, j, 220, 16, 0x1010 + (j/16)*0x0801);
+    for (int i = 0; i < 9; i++) /* projecteurs */
+      for (int j = 60; j < 190; j += 3)
+        if (i % 4 == 1) rect(100 + i*24 - (j - 60)/5, j, (j - 60)*2/5 + 4, 1, 0x39B4);
+    big("BOWLING", 108, 14, 0x8000);
+    big("BOWLING", 105, 11, 0xFEA0);
+    rect(100, 186, 220, 54, 0xDD0F);
+    for (int i = 110; i < 320; i += 28) rect(i, 186, 1, 54, 0xBC0A);
+    rect(100, 186, 220, 3, 0x07FF);
+    for (int p = 0; p < 3; p++) { /* quilles */
+      int x = 250 + p*24, y = 184 - (p == 1)*10;
+      oval(x, y, 13, 4, 0x8A85);
+      disc(x, y - 16, 12, eadk_color_white);
+      rect(x - 5, y - 46, 11, 24, eadk_color_white);
+      disc(x, y - 48, 8, eadk_color_white);
+      rect(x - 5, y - 37, 11, 3, 0xF800);
+    }
+    oval(175, 196, 52, 8, 0x8A85);
+    disc(175, 140, 54, sk[skin][0]);
+    disc(172, 137, 48, sk[skin][1]);
+    disc(166, 131, 36, sk[skin][2]);
+    disc(156, 119, 15, sk[skin][3]);
+    disc(152, 115, 5, eadk_color_white);
+    for (int k = 0; k < 3; k++) { /* les trous tournent */
+      int a = (t/2 + k*5) & 15;
+      disc(182 + cs[a], 132 + cs[(a + 12) & 15], 6, eadk_color_black);
+    }
     eadk_display_push_rect((eadk_rect_t){100, y0, 220, BH}, buf);
   }
+  text(name, 6, 212);
 }
 
 static void skins(void) {
-  static const char *names[6] = {"Ocean", "Rubis", "Jade", "Or", "Violet", "Nuit"};
-  screen("SKINS");
+  static const char *names[6] = {"Ocean ", "Rubis ", "Jade  ", "Or    ", "Violet", "Nuit  "};
+  fill(0, 0, 100, 240, NAVY);
+  int old = -1;
   while (true) {
-    for (int i = 0; i < 6; i++) button(names[i], 46 + i*32, i == skin);
-    preview();
-    eadk_key_t k = key();
-    if (k == eadk_key_up) skin = (skin + 5) % 6;
-    else if (k == eadk_key_down) skin = (skin + 1) % 6;
-    else return;
+    if (old != skin) {
+      for (int i = 0; i < 6; i++) button(names[i], 8 + i*32, i == skin);
+      old = skin;
+    }
+    showcase(names[skin]);
+    int k = press();
+    if (k == 0) skin = (skin + 5) % 6;
+    else if (k == 1) skin = (skin + 1) % 6;
+    else if (k >= 2) return;
   }
 }
 
@@ -597,7 +633,7 @@ static void scores(void) {
     label(rank, 74, 57 + i*34, eadk_color_black, medal[i]);
     number(best[i], 210, 57 + i*34, medal[i]);
   }
-  key();
+  while (press() < 2) eadk_timing_msleep(20);
 }
 
 static void record(int n) {
@@ -609,18 +645,19 @@ int main(int argc, char *argv[]) {
   static const char *items[3] = {"Jouer", "Skins", "Scores"};
   int sel = 0;
   while (true) {
-    screen("BOWLING");
-    preview();
-    eadk_key_t k = eadk_key_up;
-    bool moved = true;
-    while (moved) {
-      for (int i = 0; i < 3; i++) button(items[i], 70 + i*46, i == sel);
-      k = key();
-      if (k == eadk_key_up) sel = (sel + 2) % 3;
-      else if (k == eadk_key_down) sel = (sel + 1) % 3;
-      else moved = false;
+    fill(0, 0, 100, 240, NAVY);
+    int old = -1, k = -1;
+    while (k < 2) {
+      if (old != sel) {
+        for (int i = 0; i < 3; i++) button(items[i], 52 + i*44, i == sel);
+        old = sel;
+      }
+      showcase("OK = choisir");
+      k = press();
+      if (k == 0) sel = (sel + 2) % 3;
+      else if (k == 1) sel = (sel + 1) % 3;
     }
-    if (k == eadk_key_back) return 0;
+    if (k == 3) return 0;
     if (sel == 1) skins();
     else if (sel == 2) scores();
     else {
@@ -630,7 +667,7 @@ int main(int argc, char *argv[]) {
         record(last_total);
         msg(0, "Fini !");
         msg(1, "OK = menu");
-        key();
+        while (press() != 2) eadk_timing_msleep(20);
       }
     }
   }
