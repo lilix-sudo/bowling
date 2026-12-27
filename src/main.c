@@ -14,10 +14,23 @@ typedef struct { int x, v, y; eadk_rect_t box; } Bar;
 static Bar bar[2];
 static int nbar;
 static int skin, best[5], last_total;
-static const eadk_color_t sk[6][4] = {
-  {0x0008,0x0012,0x001F,0x3A9F}, {0x3000,0x8000,0xD000,0xFB2C},
-  {0x0120,0x03A0,0x0560,0x57EA}, {0x6A00,0xB460,0xE5C0,0xFF2C},
-  {0x2808,0x6012,0x981B,0xD41F}, {0x0000,0x1082,0x2945,0x8410}};
+#define NSK 24
+/* motif, couleur principale, 2e, 3e */
+static const struct { const char *name; uint8_t type; eadk_color_t a, b, c; } sk[NSK] = {
+  {"Ocean   ",0,0x001F,0,0}, {"Rubis   ",0,0xD000,0,0}, {"Jade    ",0,0x0560,0,0},
+  {"Or      ",10,0xE5C0,0xFF2C,0}, {"Violet  ",0,0x981B,0,0}, {"Nuit    ",0,0x2945,0,0},
+  {"Camo    ",1,0x4B45,0x8C4A,0x2943}, {"Desert  ",1,0xD590,0xAB89,0x72A6},
+  {"Arctique",1,0xE75D,0x9CF3,0x52AA}, {"C.Rose  ",1,0xF81F,0xFD19,0x8010},
+  {"C.Marine",1,0x0233,0x04BB,0x0109}, {"Tigre   ",9,0xFC60,0x1000,0},
+  {"Zebre   ",9,0xFFFF,0x0000,0}, {"Rayures ",2,0xF800,0xFFFF,0},
+  {"Abeille ",2,0xFFE0,0x0000,0}, {"Damier  ",3,0xFFFF,0x0000,0},
+  {"Pois    ",4,0xF800,0xFFFF,0}, {"Spirale ",5,0x07FF,0x001F,0},
+  {"France  ",6,0x0015,0xFFFF,0xE800}, {"Soleil  ",6,0xF800,0xFD20,0xFFE0},
+  {"Galaxie ",8,0x2010,0x780F,0xFFFF}, {"Lave    ",10,0x2000,0xF800,0},
+  {"Marbre  ",10,0xDEFB,0x6B6D,0}, {"Neon    ",3,0xF81F,0x07FF,0}};
+
+static int hash(int x, int y) { return ((x*73 ^ y*151 ^ x*y*37) >> 2) & 255; }
+static int tri(int v) { v &= 31; return v < 16 ? v : 31 - v; }
 static int pw = -1, bvx, bvy; /* force et vitesse du lancer */
 static struct { int x, y, t, p; } spk[6];
 static int nspk;
@@ -194,20 +207,46 @@ static void sparks(void) {
   }
 }
 
+/* Sphere texturee et ombree ; roll fait defiler le motif */
+static void body(int cx, int cy, int r, int roll) {
+  int type = sk[skin].type;
+  for (int j = -r; j <= r; j++) {
+    if (cy + j < y0 || cy + j >= y0 + BH) continue;
+    for (int i = -r; i <= r; i++) {
+      int d = (i*i + j*j)*16/(r*r + 1);
+      if (i*i + j*j > r*r) continue;
+      int u = i*32/r + 64, v = j*32/r + 64 + roll*4;
+      eadk_color_t c = sk[skin].a, c2 = sk[skin].b, c3 = sk[skin].c;
+      if (type == 1) { /* camouflage */
+        int h = hash((u + tri(v*2)/2)/13, (v + tri(u*3)/2)/11) % 3;
+        if (h) c = h == 1 ? c2 : c3;
+      } else if (type == 2) { if ((v/8) & 1) c = c2; }
+      else if (type == 3) { if (((u/11) + (v/11)) & 1) c = c2; }
+      else if (type == 4) { if ((tri(u*2) - 8)*(tri(u*2) - 8) + (tri(v*2) - 8)*(tri(v*2) - 8) < 20) c = c2; }
+      else if (type == 5) { if (((u + v + tri(d*4))/9) & 1) c = c2; }
+      else if (type == 6) c = u < 54 ? c : u < 75 ? c2 : c3;
+      else if (type == 8) { if (tri(u + v/2) > 9) c = c2; if (hash(u/3, v/3) > 246) c = c3; }
+      else if (type == 9) { if (((v + tri(u*2))/6) % 3 == 0) c = c2; }
+      else if (type == 10) { if (tri(u + tri(v*3) + hash(u/9, v/9)/32) < 3) c = c2; }
+      if (d >= 12) c = (c >> 1) & 0x7BEF; /* bord dans l'ombre */
+      else if ((i + r/3)*(i + r/3) + (j + r/3)*(j + r/3) < r*r/7)
+        c = ((c >> 1) & 0x7BEF) + 0x7BEF; /* reflet */
+      rect(cx + i, cy + j, 1, 1, c);
+    }
+  }
+}
+
 static void drawBall(int x, int y) {
   if (pw >= 0) trail(x, y);
   static const int8_t sn[16] = {0,24,45,59,64,59,45,24,0,-24,-45,-59,-64,-59,-45,-24};
   int s = scale(y), r = 16*s/256, cx = px(x, s), cy = py(s) - r;
   oval(cx + r/3, cy + r, r + 2, r/3 + 1, 0x8A85);
-  disc(cx, cy, r, sk[skin][0]);
-  disc(cx - 1, cy - 1, r - 1, sk[skin][1]);
-  disc(cx - r/6, cy - r/6, r*3/4, sk[skin][2]);
-  disc(cx - r/3, cy - r/3, r/3, sk[skin][3]);
+  body(cx, cy, r, spin_a);
   for (int k = 0; k < 3; k++) { /* trous et marques sur la sphere */
     int a = (spin_a + k*2) & 15, b = (a + 8) & 15;
     int z = sn[(a + 4) & 15];
     if (z > 0) disc(cx + (k - 1)*r/4, cy - sn[a]*r*3/256, r/8 + (z > 40), eadk_color_black);
-    if (sn[(b + 4) & 15] > 0) disc(cx + (1 - k)*r/3, cy - sn[b]*r*3/256, r/10, sk[skin][3]);
+    if (sn[(b + 4) & 15] > 0) disc(cx + (1 - k)*r/3, cy - sn[b]*r*3/256, r/10, 0xC618);
   }
   disc(cx - r/2, cy - r/2, r/7, eadk_color_white);
 }
@@ -584,10 +623,7 @@ static void showcase(const char *name) {
       rect(x - 5, y - 37, 11, 3, 0xF800);
     }
     oval(175, 196, 52, 8, 0x8A85);
-    disc(175, 140, 54, sk[skin][0]);
-    disc(172, 137, 48, sk[skin][1]);
-    disc(166, 131, 36, sk[skin][2]);
-    disc(156, 119, 15, sk[skin][3]);
+    body(175, 140, 54, t/2);
     disc(152, 115, 5, eadk_color_white);
     for (int k = 0; k < 3; k++) { /* les trous tournent */
       int a = (t/2 + k*5) & 15;
@@ -599,18 +635,22 @@ static void showcase(const char *name) {
 }
 
 static void skins(void) {
-  static const char *names[6] = {"Ocean ", "Rubis ", "Jade  ", "Or    ", "Violet", "Nuit  "};
   fill(0, 0, 100, 240, NAVY);
   int old = -1;
   while (true) {
     if (old != skin) {
-      for (int i = 0; i < 6; i++) button(names[i], 8 + i*32, i == skin);
+      int top = skin - 2;
+      if (top < 0) top = 0;
+      if (top > NSK - 6) top = NSK - 6;
+      for (int i = 0; i < 6; i++) button(sk[top + i].name, 8 + i*32, top + i == skin);
       old = skin;
     }
-    showcase(names[skin]);
+    char n[] = "00/24";
+    n[0] = '0' + (skin + 1)/10; n[1] = '0' + (skin + 1)%10;
+    showcase(n);
     int k = press();
-    if (k == 0) skin = (skin + 5) % 6;
-    else if (k == 1) skin = (skin + 1) % 6;
+    if (k == 0) skin = (skin + NSK - 1) % NSK;
+    else if (k == 1) skin = (skin + 1) % NSK;
     else if (k >= 2) return;
   }
 }
