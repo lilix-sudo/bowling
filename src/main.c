@@ -13,6 +13,9 @@ static int rolls[21], nr, lvl = 1;
 typedef struct { int x, v, y; eadk_rect_t box; } Bar;
 static Bar bar[2];
 static int nbar;
+static int pw = -1, bvx, bvy; /* force et vitesse du lancer */
+static struct { int x, y, t; } spk[6];
+static int nspk;
 
 #define CX 210
 #define BH 16 /* hauteur d'une bande */
@@ -147,7 +150,43 @@ static void drawPin(const Pin *p) {
   rect(x - r/2, y - 3*r, 2*(r/2) + 1, 2, 0xF800);
 }
 
+/* Poussiere et flammes derriere la boule */
+static void trail(int x, int y) {
+  int n = 2 + pw/12;
+  bool fire = pw >= 92;
+  for (int k = n; k > 0; k--) {
+    int wx = x - bvx*k, wy = y - bvy*k*3/2;
+    if (wy > 232*F) continue;
+    int s = scale(wy), r = 16*s/256, j = (tick*5 + k*7) % 7 - 3;
+    int cx = px(wx, s) + j, cy = py(s) - r;
+    int t = r*(n + 1 - k)/(n + 1) + 1;
+    if (fire) { /* flammes */
+      disc(cx, cy - (tick + k) % 4, t + 2, 0xF800);
+      disc(cx - j, cy, t, 0xFD20);
+      disc(cx, cy + 1, t/2, 0xFFE0);
+    } else { /* poussiere */
+      disc(cx - j*2, py(s) - 3 - k % 3, t/3 + 1, k % 2 ? 0xF79E : 0xCE59);
+      rect(cx + j*4, py(s) - 6 - (tick + k*3) % 8, 2, 2, 0xFFFF);
+    }
+  }
+}
+
+static void sparks(void) {
+  for (int i = 0; i < 6; i++) {
+    if (!spk[i].t) continue;
+    int s = scale(spk[i].y), a = 9 - spk[i].t; /* les eclats s'ecartent */
+    int cx = px(spk[i].x, s), cy = py(s) - 10*s/128;
+    static const int8_t d[8][2] = {{3,0},{2,2},{0,3},{-2,2},{-3,0},{-2,-2},{0,-3},{2,-2}};
+    for (int k = 0; k < 8; k++)
+      for (int m = 0; m < 3; m++)
+        rect(cx + d[k][0]*(a + m)*2/3, cy + d[k][1]*(a + m)*2/3, 2, 2,
+             m == 2 ? 0xFFFF : k % 2 ? 0xFFE0 : 0xFD20);
+    if (a < 3) disc(cx, cy, 6 - a*2, 0xFFFF);
+  }
+}
+
 static void drawBall(int x, int y) {
+  if (pw >= 0) trail(x, y);
   static const int8_t sn[16] = {0,24,45,59,64,59,45,24,0,-24,-45,-59,-64,-59,-45,-24};
   int s = scale(y), r = 16*s/256, cx = px(x, s), cy = py(s) - r;
   oval(cx + r/3, cy + r, r + 2, r/3 + 1, 0x8A85);
@@ -166,10 +205,22 @@ static void drawBall(int x, int y) {
 
 static void drawBar(const Bar *p) {
   int s = scale(p->y), l = px(p->x - 16*F, s), w = px(p->x + 16*F, s) - l;
-  int h = 24*s/256, y = py(s) - h;
-  rect(l, y - 3, w, 3, 0xFD20);
-  rect(l, y, w, h, 0xC000);
-  for (int i = 3; i < w - 4; i += 10) rect(l + i, y + 2, 4, h - 4, 0xFFE0);
+  int h = 30*s/256, y = py(s) - h;
+  oval(l + w/2, y + h, w/2 + 3, 4, 0x8A85);
+  rect(l, y, w, h, 0x2104);
+  rect(l + 1, y + 1, w - 2, h/2 - 1, 0x4A69); /* reflet metal */
+  rect(l, y - 2, w, 2, 0x07FF);              /* neon */
+  rect(l, y + h - 2, w, 2, 0xF81F);
+  for (int i = 5; i < w - 9; i += 9)         /* chevrons animes */
+    for (int j = 3; j < h - 3; j++)
+      rect(l + i + (j < h/2 ? j : h - j)/2 * (p->v > 0 ? 1 : -1), y + j, 3, 1,
+           (i/9 + tick/4) % 3 ? 0xFD20 : 0xFFE0);
+  for (int e = 0; e < 2; e++) {              /* poteaux et voyants */
+    int x = e ? l + w - 2 : l - 3;
+    rect(x, y - 5, 5, h + 5, 0xC618);
+    rect(x + 1, y - 5, 1, h + 5, 0xFFFF);
+    disc(x + 2, y - 6, 3, (tick/6 + e) % 2 ? 0xF800 : 0x7800);
+  }
 }
 
 static void moveBars(void) {
@@ -235,6 +286,7 @@ static void frame(bool ball, int x, int y) {
       drawBar(&bar[i]);
     }
     if (b) drawBall(x, y);
+    sparks();
     if (gauge >= 0) {
       rect(291, 64, 26, 112, eadk_color_white);
       rect(293, 66, 22, 108, 0x1008);
@@ -250,6 +302,7 @@ static void frame(bool ball, int x, int y) {
     if (fx) effects();
     eadk_display_push_rect((eadk_rect_t){100, y0, 220, BH}, buf);
   }
+  for (int i = 0; i < 6; i++) if (spk[i].t) spk[i].t--;
 }
 
 static void setup(void) {
@@ -274,6 +327,10 @@ static bool hit(int x, int y, int speed, int reach, Pin *q) {
   q->fly = 24;
   q->vx = dx*speed/d + (int)(eadk_random() % 25) - 12;
   q->vy = dy*speed/d - speed/5;
+  spk[nspk].x = (x + q->x)/2;
+  spk[nspk].y = (y + q->y)/2;
+  spk[nspk].t = 8;
+  nspk = (nspk + 1) % 6;
   return true;
 }
 
@@ -374,6 +431,7 @@ static int roll(void) {
   for (int t = 0; moving; t++) {
     moveBars();
     int oldy = y;
+    pw = power; bvx = vx; bvy = vy;
     if (t % 2 == 0) spin_a = (spin_a + 1) & 15;
     x += vx; y += vy;
     if (!gutter && t % 3 == 0) vx += spin;
@@ -414,6 +472,8 @@ static int roll(void) {
 
 static bool throwBall(int *n) {
   *n = roll();
+  pw = -1;
+  for (int i = 0; i < 6; i++) spk[i].t = 0;
   if (*n < 0) return false;
   rolls[nr++] = *n;
   board();
